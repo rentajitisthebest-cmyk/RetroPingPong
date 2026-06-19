@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Retro Ping Pong - Final</title>
+<style>
+body{background:black;color:white;text-align:center;font-family:monospace;}
+canvas{background:black;display:block;margin:auto;border:4px solid white;}
+button{font-family: monospace;font-size:18px;padding:8px 16px;margin:5px;cursor:pointer;background:white;color:black;border:none;border-radius:5px;}
+#modeSelect{margin-top:50px;}
+#difficultySelect{display:none;margin-top:20px;}
+</style>
+</head>
+<body>
+<h1>RETRO PING PONG</h1>
+
+<div id="modeSelect">
+<p>Select Game Mode:</p>
+<button id="mode1v1">1v1</button>
+<button id="mode1vBot">1vBot</button>
+</div>
+
+<div id="difficultySelect">
+<p>Select Bot Difficulty:</p>
+<button onclick="startGame('1vBot','easy')">Easy</button>
+<button onclick="startGame('1vBot','medium')">Medium</button>
+<button onclick="startGame('1vBot','hard')">Hard</button>
+</div>
+
+<p>Player 1: ← → | Power:Shift | Spin:Ctrl | Curve:Z | Tele:X | Freeze:C</p>
+<p>Player 2: W/S | Power:Space | Spin:Enter | Curve:N | Tele:M | Freeze:B</p>
+
+<canvas id="game" width="800" height="500" style="display:none;"></canvas>
+<button id="pauseBtn" style="display:none;">PAUSE</button>
+<button id="restartBtn" style="display:none;">RESTART</button>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let player,paddle2,ball;
+let keys={},mouseY=250;
+let gameOver=false,paused=false;
+let playerServing=true,serveCount=0;
+const gameScoreLimit=11;
+let mode=null,difficulty="medium";
+let botSpeed=3,botMistake=30;
+let powerTimer=0,spinTimer=0,freezeTimer=0;
+let ballTrail=[],trailMaxLength=20;
+
+canvas.addEventListener("mousemove", e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouseY = e.clientY - rect.top;
+});
+
+function initGame(){
+  player={x:20,y:200,w:10,h:100,score:0};
+  paddle2={x:770,y:200,w:10,h:100,score:0};
+  ball={x:400,y:250,size:10,speedX:playerServing?5:-5,speedY:4,
+        curveType:null,curveSpeedX:0,curveAccelerationY:0,curveDirection:1};
+  ballTrail=[]; powerTimer=0; spinTimer=0; freezeTimer=0;
+  gameOver=false; paused=false; serveCount=0;
+  document.getElementById("pauseBtn").innerText="PAUSE";
+  if(difficulty==="easy"){botSpeed=3;botMistake=60;}
+  if(difficulty==="medium"){botSpeed=5;botMistake=20;}
+  if(difficulty==="hard"){botSpeed=9;botMistake=0;}
+}
+
+document.getElementById("mode1v1").addEventListener("click",()=>startGame("1v1"));
+document.getElementById("mode1vBot").addEventListener("click",()=>{
+  document.getElementById("modeSelect").style.display="none";
+  document.getElementById("difficultySelect").style.display="block";
+});
+
+function startGame(selectedMode,diff="medium"){
+  mode=selectedMode; difficulty=diff;
+  document.getElementById("modeSelect").style.display="none";
+  document.getElementById("difficultySelect").style.display="none";
+  canvas.style.display="block";
+  document.getElementById("pauseBtn").style.display="inline-block";
+  document.getElementById("restartBtn").style.display="inline-block";
+  initGame();
+}
+
+document.getElementById("pauseBtn").addEventListener("click",()=>{paused=!paused;document.getElementById("pauseBtn").innerText=paused?"RESUME":"PAUSE";});
+document.getElementById("restartBtn").addEventListener("click",()=>initGame());
+
+document.addEventListener("keydown",e=>keys[e.key]=true);
+document.addEventListener("keyup",e=>keys[e.key]=false);
+
+function update(){
+  if(gameOver||paused||!mode) return;
+
+  // PLAYER MOVEMENT
+  if(keys["ArrowLeft"] && player.y>0) player.y-=10;
+  if(keys["ArrowRight"] && player.y+player.h<canvas.height) player.y+=10;
+  if(keys["w"] && mode==="1v1" && paddle2.y>0) paddle2.y-=10;
+  if(keys["s"] && mode==="1v1" && paddle2.y+paddle2.h<canvas.height) paddle2.y+=10;
+
+  // TELEPORT PADDLE (smooth to mouse Y)
+  if(keys["x"]){ 
+    const targetY = mouseY - player.h/2;
+    player.y += (targetY - player.y)*0.3;
+    if(player.y<0) player.y=0;
+    if(player.y+player.h>canvas.height) player.y=canvas.height-player.h;
+  }
+  if(keys["m"] && mode==="1v1"){ 
+    const targetY = mouseY - paddle2.h/2;
+    paddle2.y += (targetY - paddle2.y)*0.3;
+    if(paddle2.y<0) paddle2.y=0;
+    if(paddle2.y+paddle2.h>canvas.height) paddle2.y=canvas.height-paddle2.h;
+  }
+
+  // BOT CONTROL
+  if(mode==="1vBot" && ball.speedX>0){
+    let rc=paddle2.y+paddle2.h/2;
+    let py=ball.y+ball.speedY*8;
+    let mistake=Math.random()*botMistake;
+    if(rc<py-mistake)paddle2.y+=botSpeed;
+    else if(rc>py+mistake)paddle2.y-=botSpeed;
+  }
+
+  // FREEZE BALL
+  if((keys["c"] && freezeTimer===0) || (keys["b"] && mode==="1v1" && freezeTimer===0)) freezeTimer=60;
+  if(freezeTimer>0){ freezeTimer--; return; }
+
+  // BALL MOVEMENT
+  if(ball.curveType==="arc"){
+    ball.x += ball.speedX + ball.curveSpeedX;
+    ball.y += ball.speedY + ball.curveAccelerationY;
+    ball.curveAccelerationY += 0.05*ball.curveDirection;
+    if(ball.curveAccelerationY>5) ball.curveAccelerationY=5;
+    if(ball.curveAccelerationY<-5) ball.curveAccelerationY=-5;
+  } else {
+    ball.x += ball.speedX;
+    ball.y += ball.speedY;
+  }
+
+  // BALL TRAIL
+  ballTrail.push({x:ball.x,y:ball.y});
+  if(ballTrail.length>trailMaxLength) ballTrail.shift();
+
+  // WALL COLLISION
+  if(ball.y<=0||ball.y>=canvas.height) ball.speedY*=-1;
+
+  // PLAYER 1 HIT
+  if(ball.x<player.x+player.w && ball.y>player.y && ball.y<player.y+player.h){
+    ball.speedX*=-1;
+    ball.curveType=null; ball.curveSpeedX=0; ball.curveAccelerationY=0;
+    if(keys["Shift"]){ ball.speedX*=1.8; ball.speedY*=1.4; powerTimer=25; }
+    if(keys["Control"]){ ball.speedY+=Math.random()*6-3; spinTimer=20; }
+    if(keys["z"]){ ball.curveType="arc"; ball.curveSpeedX=1; ball.curveAccelerationY=-0.2; ball.curveDirection=1; }
+  }
+
+  // PLAYER 2 HIT
+  if(ball.x+ball.size>paddle2.x && ball.y>paddle2.y && ball.y<paddle2.y+paddle2.h){
+    ball.speedX*=-1;
+    ball.curveType=null; ball.curveSpeedX=0; ball.curveAccelerationY=0;
+    if(mode==="1v1" && keys[" "]){ ball.speedX*=1.8; powerTimer=25; }
+    if(mode==="1v1" && keys["Enter"]){ ball.speedY+=Math.random()*6-3; spinTimer=20; }
+    if(mode==="1v1" && keys["n"]){ ball.curveType="arc"; ball.curveSpeedX=-1; ball.curveAccelerationY=-0.2; ball.curveDirection=1; }
+  }
+
+  // SCORE & SERVE
+  if(ball.x<0){ paddle2.score++; serveCount++; resetBall(); }
+  if(ball.x>canvas.width){ player.score++; serveCount++; resetBall(); }
+  if(serveCount>=2){ playerServing=!playerServing; serveCount=0; }
+
+  if(powerTimer>0) powerTimer--;
+  if(spinTimer>0) spinTimer--;
+}
+
+function resetBall(){
+  ball.x=canvas.width/2; ball.y=canvas.height/2; 
+  ball.speedX=playerServing?5:-5; ball.speedY=4*(Math.random()>0.5?1:-1); 
+  ball.curveType=null; ball.curveSpeedX=0; ball.curveAccelerationY=0;
+  ballTrail=[];
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!mode) return;
+
+  // MIDLINE
+  ctx.fillStyle="white"; for(let i=0;i<canvas.height;i+=20) ctx.fillRect(canvas.width/2,i,4,10);
+
+  // PADDLES
+  ctx.shadowBlur=20; ctx.shadowColor="cyan"; ctx.fillStyle="cyan"; ctx.fillRect(player.x,player.y,player.w,player.h);
+  ctx.shadowColor="red"; ctx.fillStyle="red"; ctx.fillRect(paddle2.x,paddle2.y,paddle2.w,paddle2.h); ctx.shadowBlur=0;
+
+  // BALL TRAIL
+  ballTrail.forEach((pos,i)=>{
+    let alpha=(i+1)/ballTrail.length;
+    let trailColor=powerTimer>0?"48,0,48":"255,255,0";
+    ctx.fillStyle=`rgba(${trailColor},${alpha})`;
+    ctx.shadowBlur=20;
+    ctx.shadowColor=powerTimer>0?"purple":"yellow";
+    ctx.fillRect(pos.x,pos.y,ball.size,ball.size);
+  });
+
+  // BALL
+  ctx.shadowBlur=0;
+  ctx.fillStyle=powerTimer>0?"purple":"white";
+  ctx.fillRect(ball.x,ball.y,ball.size,ball.size);
+
+  // SCORE
+  ctx.fillStyle="white"; ctx.font="40px monospace";
+  ctx.fillText(player.score,200,50); ctx.fillText(paddle2.score,580,50);
+
+  // GAME OVER
+  if(player.score>=gameScoreLimit && player.score-paddle2.score>=2 || paddle2.score>=gameScoreLimit && paddle2.score-player.score>=2) gameOver=true;
+  if(gameOver){ ctx.font="60px monospace"; ctx.fillStyle="white"; ctx.fillText("GAME OVER",250,250); ctx.font="30px monospace"; ctx.fillText("Final Score: "+player.score+" - "+paddle2.score,250,300); }
+
+  // PAUSED
+  if(paused && !gameOver){ ctx.font="50px monospace"; ctx.fillText("PAUSED",320,250); }
+}
+
+function gameLoop(){ update(); draw(); requestAnimationFrame(gameLoop); }
+gameLoop();
+</script>
+</body>
